@@ -52,13 +52,9 @@ chmod +x run-webui.sh
 
 ## 端口自定义
 
-如果需要修改默认端口 8000，可以修改 `webui/server.py` 最后一行：
+服务默认只绑定 `127.0.0.1:8000`，不会从局域网访问。修改端口请复制 `config.example.json` 为 `config.json` 并调整 `port`，或设置环境变量 `MLXASR_PORT`。
 
-```python
-uvicorn.run(app, host="0.0.0.0", port=8000)
-```
-
-将 `8000` 改为你想要的端口。
+出于隐私边界要求，配置层禁止绑定到非回环地址（如 `0.0.0.0`）；启动脚本不会忽略该限制。
 
 ## 故障排除
 

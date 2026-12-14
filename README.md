@@ -58,13 +58,12 @@ mlxasr 录音.mp3 --model Qwen/Qwen3-ASR-1.7B
 
 ### 高级功能
 
-- **批量处理**：`mlxasr *.mp3 --output-dir 转写结果`
+- **批量处理**：`mlxasr *.mp3 -o 转写结果`
 - **调整语言**：`mlxasr 录音.mp3 --language zh`
-- **设置置信度**：`mlxasr 录音.mp3 --min-confidence 0.8`
-- **静音检测**：`mlxasr 录音.mp3 --detect-silence`
-- **说话人分割**：`mlxasr 录音.mp3 --diarize`
+- **说话人分割**：`mlxasr 录音.mp3 --diarize --num-speakers 2`
+- **只输出文本**：`mlxasr 录音.mp3 --stdout-only`
 
-详细的命令参数说明请查看 [quickStart.md](quickStart.md) 文件。
+命令行参数由上游引擎 `mlx-qwen3-asr` 提供，本工具只锁定其版本。完整参数请以 `mlx-qwen3-asr --help` 为准，使用说明见 [quickStart.md](quickStart.md)。
 
 ## 🌐 Web 界面
 
@@ -93,9 +92,9 @@ chmod +x run-webui.sh
 ./run-webui.sh
 ```
 
-首次启动会自动安装依赖，然后在 `http://localhost:8000` 启动服务，在浏览器打开即可使用。
+启动脚本不会联网或静默安装依赖；依赖需在安装阶段完成安装。服务只监听 `http://127.0.0.1:8000`，不从局域网访问，并会拒绝外部网页的跨站调用。
 
-详细说明请查看 [webui/README.md](webui/README.md)。
+详细说明请查看 [webui/README.md](webui/README.md)，隐私边界见 [PRIVACY.md](PRIVACY.md)。
 
 ## 🎯 支持格式
 
@@ -262,17 +261,29 @@ flowchart LR
 
 ```
 MLX-Qwen3-ASR-tool/
-├── install.sh           # 一键安装脚本
-├── uninstall.sh         # 卸载脚本
-├── download_models.sh   # 模型下载脚本
-├── run-webui.sh         # WebUI 启动脚本
-├── quickStart.md        # 详细使用指南
-├── troubleshooting.md  # 故障排除指南
-├── README.md            # 项目概述
+├── install.sh              # 一键安装脚本（依赖版本锁定）
+├── uninstall.sh            # 卸载脚本（不误删其他模型）
+├── download_models.sh      # 模型下载脚本
+├── run-webui.sh            # WebUI 启动脚本（不联网、不静默安装）
+├── config.example.json     # 配置样例
+├── requirements.txt        # 固定版本运行时依赖
+├── requirements-dev.txt    # 测试依赖
+├── PRIVACY.md              # 隐私说明与发布检查
+├── DEVELOPMENT.md          # 开发与发布流程
+├── quickStart.md           # 详细使用指南
+├── troubleshooting.md      # 故障排除指南
+├── README.md               # 项目概述
+├── tests/                  # 单元、集成与隐私回归测试
+├── .github/workflows/ci.yml
 └── webui/
-    ├── server.py        # FastAPI 后端
-    ├── README.md        # WebUI 说明
-    └── static/          # 前端静态文件
+    ├── __init__.py
+    ├── server.py           # FastAPI 后端
+    ├── config.py           # 配置层与校验
+    ├── engine.py           # 引擎适配层（无 shell）
+    ├── errors.py           # 统一错误码
+    ├── logging_config.py   # 脱敏结构化日志
+    ├── README.md
+    └── static/             # 前端静态文件
         ├── index.html
         ├── style.css
         └── app.js
@@ -308,8 +319,10 @@ chmod +x uninstall.sh
 
 1. Fork 本项目
 2. 创建功能分支
-3. 提交更改
+3. 提交更改并通过 CI 与隐私回归测试
 4. 发起 Pull Request
+
+开发规范与发布流程见 [DEVELOPMENT.md](DEVELOPMENT.md)。
 
 ## 📄 许可证
 

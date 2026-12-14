@@ -1,142 +1,181 @@
-"""
-MLX-Qwen3-ASR WebUI 后端
-基于 FastAPI 的轻量级后端，接收音频文件并调用 MLX-Qwen3-ASR 进行语音识别
-"""
+"""MLX-Qwen3-ASR 本地 WebUI 后端：单机、离线、默认不留存用户数据。"""
 
-import os
+from __future__ import annotations
+
 import asyncio
-import subprocess
 import tempfile
 import time
-from typing import Optional
-from fastapi import FastAPI, File, UploadFile, HTTPException
-from fastapi.middleware.cors import CORSMiddleware
+import uuid
+from pathlib import Path
+
+from fastapi import FastAPI, File, Form, UploadFile
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
+from starlette.middleware.base import BaseHTTPMiddleware
+
+try:
+    from . import __version__
+    from .config import Settings
+    from .engine import Engine, model_available
+    from .errors import AppError
+    from .logging_config import log_event, setup_logging
+except ImportError:  # 允许在项目根目录之外以脚本方式启动
+    from config import Settings
+    from engine import Engine, model_available
+    from errors import AppError
+    from logging_config import log_event, setup_logging
+
+    __version__ = "0.4.0"
+
+settings = Settings.load()
+setup_logging(settings.logging)
+engine = Engine(settings.engine)
 
 app = FastAPI(title="MLX-Qwen3-ASR WebUI", description="本地语音识别 Web 界面")
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
 
 class TranscribeResponse(BaseModel):
     success: bool
-    text: Optional[str] = None
-    error: Optional[str] = None
+    text: str | None = None
+    error: str | None = None
+    error_code: str | None = None
     time_used: float = 0.0
 
-def check_model_exists(model_name: str) -> bool:
-    """检查模型是否已经下载完成"""
-    model_slug = "models--" + model_name.replace("/", "--")
-    model_dir = os.path.expanduser(f"~/.cache/huggingface/hub/{model_slug}")
-    print(f"[DEBUG] 检查模型路径: {model_dir}")
-    print(f"[DEBUG] 模型目录存在: {os.path.exists(model_dir)}")
-    exists = os.path.exists(model_dir)
-    return exists
+
+def _error_response(error: AppError, time_used: float = 0.0) -> JSONResponse:
+    return JSONResponse(
+        status_code=error.status,
+        content={
+            "success": False,
+            "error": error.message,
+            "error_code": error.code,
+            "time_used": time_used,
+        },
+    )
+
+
+class LocalOriginMiddleware(BaseHTTPMiddleware):
+    """防止外部网页借浏览器调用本机服务（DNS rebinding / CSRF）。"""
+
+    def __init__(self, app: object, config: Settings) -> None:
+        super().__init__(app)
+        self.config = config
+
+    async def dispatch(self, request, call_next):
+        host = request.headers.get("host", "").split(":")[0].strip("[]").lower()
+        origin = request.headers.get("origin")
+        loopback = {"127.0.0.1", "localhost", "::1"}
+        expected_origins = {
+            f"http://127.0.0.1:{self.config.port}",
+            f"http://localhost:{self.config.port}",
+        }
+        if host not in loopback or (origin and origin not in expected_origins):
+            return _error_response(
+                AppError("FORBIDDEN_ORIGIN", "本地服务拒绝跨站访问", 403)
+            )
+        return await call_next(request)
+
+
+app.add_middleware(LocalOriginMiddleware, config=settings)
+
 
 @app.get("/api/status")
-async def get_status():
-    """获取模型状态"""
-    models = {
-        "Qwen/Qwen3-ASR-0.6B": check_model_exists("Qwen/Qwen3-ASR-0.6B"),
-        "Qwen/Qwen3-ASR-1.7B": check_model_exists("Qwen/Qwen3-ASR-1.7B"),
+async def get_status() -> dict:
+    return {
+        "success": True,
+        "version": __version__,
+        "models": {model: model_available(model) for model in settings.engine.allowed_models},
     }
-    return {"success": True, "models": models}
+
 
 @app.post("/api/transcribe", response_model=TranscribeResponse)
 async def transcribe_audio(
     file: UploadFile = File(...),
-    model: str = "Qwen/Qwen3-ASR-0.6B",
-    with_timestamps: bool = False
+    model: str = Form("Qwen/Qwen3-ASR-0.6B"),
+    with_timestamps: bool = Form(False),
 ):
-    """上传音频文件并进行语音识别"""
-    start_time = time.time()
-    
-    # 检查模型是否存在
-    if not check_model_exists(model):
-        error_msg = f"模型 {model} 未下载，请先运行 ./download_models.sh 下载模型"
-        return TranscribeResponse(
-            success=False,
-            error=error_msg,
-            time_used=time.time() - start_time
-        )
-    
-    # 创建临时文件保存上传的音频
-    suffix = os.path.splitext(file.filename)[1]
-    if not suffix:
-        suffix = ".wav"
-    
+    start = time.perf_counter()
+    request_id = uuid.uuid4().hex[:12]
+
+    def elapsed_ms() -> int:
+        return int((time.perf_counter() - start) * 1000)
+
     try:
-        with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
-            tmp.write(await file.read())
-            temp_file_path = tmp.name
-    except Exception as e:
-        return TranscribeResponse(
-            success=False,
-            error=f"保存临时文件失败: {str(e)}",
-            time_used=time.time() - start_time
-        )
-    
-    try:
-        # 激活虚拟环境并运行 mlx-qwen3-asr
-        # 使用环境变量中的 HF_ENDPOINT
-        venv_path = os.path.expanduser("~/mlx-qwen3-asr/venv/bin/activate")
-        script_path = os.path.abspath(__file__)
-        project_dir = os.path.dirname(os.path.dirname(script_path))
-        
-        # 构建命令
-        cmd_parts = [
-            "source", os.path.expanduser("~/mlx-qwen3-asr/venv/bin/activate"),
-            "&&",
-            "python", "-m", "mlx_qwen3_asr",
-            "--model", model,
-        ]
-        
-        if with_timestamps:
-            cmd_parts.append("--timestamps")
-        
-        cmd_parts.append(temp_file_path)
-        
-        # 运行命令
-        result = subprocess.run(
-            " ".join(cmd_parts),
-            shell=True,
-            capture_output=True,
-            text=True
-        )
-        
-        if result.returncode != 0:
-            return TranscribeResponse(
-                success=False,
-                error=f"识别失败: {result.stderr}",
-                time_used=time.time() - start_time
+        if model not in settings.engine.allowed_models:
+            raise AppError("INVALID_MODEL", "不支持的模型", 400)
+
+        suffix = Path(file.filename or "").suffix.lower()
+        if suffix not in settings.upload.allowed_extensions:
+            raise AppError("INVALID_FILE", "不支持的文件格式", 400)
+
+        # 临时目录权限 0700；引擎也在此目录运行，任何意外输出都会随目录一并销毁。
+        with tempfile.TemporaryDirectory(prefix="mlxasr-") as tmp:
+            workdir = Path(tmp)
+            audio_path = workdir / f"input{suffix}"
+            total = 0
+            with audio_path.open("wb") as out:
+                while True:
+                    chunk = await file.read(65536)
+                    if not chunk:
+                        break
+                    total += len(chunk)
+                    if total > settings.upload.max_bytes:
+                        raise AppError("FILE_TOO_LARGE", "文件超过大小限制", 413)
+                    out.write(chunk)
+
+            text = await asyncio.to_thread(
+                engine.transcribe, audio_path, model, with_timestamps, workdir
             )
-        
-        # 获取识别结果
-        # mlx-qwen3-asr 会将结果输出到 stdout
-        text = result.stdout.strip()
-        
+
+        duration = elapsed_ms()
+        log_event(
+            "transcribe_success",
+            request_id=request_id,
+            model=model,
+            duration_ms=duration,
+            bytes=total,
+            status=200,
+        )
         return TranscribeResponse(
             success=True,
             text=text,
-            time_used=time.time() - start_time
+            time_used=duration / 1000,
         )
-        
-    finally:
-        # 清理临时文件
-        if os.path.exists(temp_file_path):
-            os.unlink(temp_file_path)
 
-# 挂载静态文件
-static_dir = os.path.join(os.path.dirname(__file__), "static")
-if os.path.exists(static_dir):
+    except AppError as error:
+        duration = elapsed_ms()
+        log_event(
+            "transcribe_failed",
+            request_id=request_id,
+            model=model,
+            duration_ms=duration,
+            status=error.status,
+            error_code=error.code,
+        )
+        return _error_response(error, duration / 1000)
+    except Exception:
+        duration = elapsed_ms()
+        log_event(
+            "transcribe_failed",
+            request_id=request_id,
+            model=model,
+            duration_ms=duration,
+            status=500,
+            error_code="INTERNAL",
+        )
+        return _error_response(
+            AppError("INTERNAL", "服务内部错误，请查看本地日志", 500),
+            duration / 1000,
+        )
+
+
+static_dir = Path(__file__).resolve().parent / "static"
+if static_dir.is_dir():
     app.mount("/", StaticFiles(directory=static_dir, html=True), name="static")
+
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host="0.0.0.0", port=8000)
+
+    uvicorn.run(app, host=settings.host, port=settings.port)

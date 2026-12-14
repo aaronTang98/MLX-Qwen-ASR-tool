@@ -1,0 +1,37 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-dev.txt
+
+      - name: Shell syntax
+        run: |
+          for file in *.sh; do bash -n "$file"; done
+
+      - name: Python syntax
+        run: python -m compileall -q webui tests
+
+      - name: Privacy guard - no user data in git
+        run: |
+          if git ls-files | grep -E '(^|/)tmp.*\.(txt|wav|mp3|m4a|flac)$'; then
+            echo "用户数据文件被提交到仓库"
+            exit 1
+          fi
+
+      - name: Pytest
+        run: python -m pytest -q

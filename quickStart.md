@@ -346,17 +346,17 @@ chmod +x run-webui.sh
 | 参数 | 说明 | 默认值 |
 |------|------|--------|
 | `--model` | 模型名称 | `Qwen/Qwen3-ASR-0.6B` |
-| `--output-dir` | 批量输出目录 | 当前目录 |
-| `--output-format` | 输出格式 | `txt` |
+| `-o/--output-dir` | 批量输出目录 | 当前目录 |
+| `-f/--output-format` | 输出格式（txt/srt/vtt/json/all） | `txt` |
 | `--timestamps` | 添加时间戳 | `False` |
 | `--diarize` | 说话人分割 | `False` |
-| `--language` | 识别语言 | 自动检测 |
 | `--num-speakers` | 说话人数量 | 自动检测 |
-| `--chunk-size` | 处理块大小（秒） | `30` |
-| `--num-threads` | 线程数 | 自动 |
-| `--beam-size` | 波束搜索大小 | `3` |
-| `--dtype` | 数据类型 | `float16` |
-| `--max-new-tokens` | 每个块最大 token 数 | `4096` |
+| `--language` | 识别语言 | 自动检测 |
+| `--stdout-only` | 只输出文本，不写输出文件 | `False` |
+| `--quiet` | 只写文件，不向 stdout 输出正文 | `False` |
+| `--list-languages` / `--doctor` | 语言列表 / 环境诊断 | - |
+
+命令行参数由上游引擎 `mlx-qwen3-asr` 提供，本工具只锁定其版本；完整列表请以 `mlx-qwen3-asr --help` 为准。WebUI 固定使用 `--stdout-only`，确保结果不落盘。
 
 ## 八、更新与维护
 
@@ -365,8 +365,8 @@ chmod +x run-webui.sh
 # 进入虚拟环境
 cd ~/mlx-qwen3-asr && source venv/bin/activate
 
-# 更新包
-pip install -U mlx-qwen3-asr
+# 按锁定版本更新（升级前请查看 DEVELOPMENT.md 的回归要求）
+pip install -r requirements.txt
 ```
 
 ### 查看版本

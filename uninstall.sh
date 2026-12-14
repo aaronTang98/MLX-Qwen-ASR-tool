@@ -1,5 +1,7 @@
 #!/bin/bash
 
+set -uo pipefail
+
 # 颜色定义
 GREEN="\033[0;32m"
 YELLOW="\033[1;33m"
@@ -61,12 +63,8 @@ uninstall_mlx_qwen3_asr() {
     if [ -f ~/.zshrc ]; then
         echo_info "清理 .zshrc 配置..."
         
-        # 删除 alias
-        sed -i '' '/alias asr=/d' ~/.zshrc
-        
-        # 删除函数定义（包括多行函数）
+        # 仅删除本工具添加的函数块，不触碰用户其他 alias/函数
         sed -i '' '/^mlxasr()/,/^}/d' ~/.zshrc
-        sed -i '' '/^asr()/,/^}/d' ~/.zshrc
         
         # 删除注释行
         sed -i '' '/# MLX-Qwen3-ASR 快捷命令/d' ~/.zshrc
@@ -79,13 +77,15 @@ uninstall_mlx_qwen3_asr() {
     read -p "是否删除下载的模型文件？(y/N): " delete_models
     
     if [[ "$delete_models" =~ ^[Yy]$ ]]; then
-        if [ -d ~/.cache/huggingface/hub ]; then
-            echo_info "删除 Hugging Face 缓存..."
-            rm -rf ~/.cache/huggingface/hub
-            echo_success "模型文件已删除"
-        else
-            echo_warning "模型缓存目录不存在，跳过"
-        fi
+        # 只删除本工具使用的两个模型，绝不删除整个 Hugging Face 缓存。
+        for slug in "Qwen--Qwen3-ASR-0.6B" "Qwen--Qwen3-ASR-1.7B"; do
+            local target="$HOME/.cache/huggingface/hub/models--$slug"
+            if [ -d "$target" ]; then
+                echo_info "删除模型 $slug ..."
+                rm -rf "$target"
+            fi
+        done
+        echo_success "本工具模型已删除（其他模型未受影响）"
     else
         echo_info "保留模型文件"
     fi

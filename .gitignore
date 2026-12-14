@@ -1,0 +1,38 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Editors / IDE
+.idea/
+.vscode/
+*.iml
+
+# Tool-local planning artifacts (not product files)
+.trae/
+
+# Local configuration and secrets
+config.json
+*.local.json
+
+# Runtime data: never commit user audio, transcripts, or logs
+logs/
+*.log
+webui/tmp*
+tmp*.txt
+*.wav
+*.mp3
+*.m4a
+*.flac
+*.aac
+*.ogg
+*.wma
+*.mp4
+*.mov
+*.avi
+*.mkv
+*.webm
+
+# macOS
+.DS_Store
