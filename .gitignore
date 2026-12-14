@@ -3,6 +3,8 @@ __pycache__/
 *.py[cod]
 .venv/
 venv/
+.pytest_tmp/
+.pytest_cache/
 
 # Editors / IDE
 .idea/
